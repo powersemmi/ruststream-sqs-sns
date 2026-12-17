@@ -42,6 +42,7 @@ SDK 在签名第一个请求时读取凭证。
 所以示例用不做 I/O 的 `SdkConfig::builder()` 构建它。
 profile 提供者在第一次请求时读取 `orders-service` profile；带有 `role_arn` 的 profile 会承担该角色。
 固定的行为版本让 SDK 更新时，服务所用的 SDK 默认值不随之改变。
+新版本发布后，SDK 会把固定的版本标记为已弃用，所以固定它的函数允许 `deprecated` lint。
 配置还要携带[下文](#timeouts-and-transport)所说的请求超时。
 Broker 保留配置的全部设置，只有在 Broker 自身上指定的端点和区域会取代配置中的值。
 示例还需要两个依赖：

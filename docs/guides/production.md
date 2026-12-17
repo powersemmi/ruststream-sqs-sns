@@ -41,6 +41,7 @@ That request is the `GetQueueUrl` of the first subscription, at startup, so a se
 So the example builds it with `SdkConfig::builder()`, which does no I/O.
 The profile provider reads the `orders-service` profile on the first request; a profile with a `role_arn` assumes that role.
 The pinned behaviour version keeps the SDK's defaults from changing under the service when the SDK is updated.
+The SDK marks a pinned version deprecated once a newer one ships, so the function that pins it allows the `deprecated` lint.
 The configuration also carries the request timeout described [below](#timeouts-and-transport): the broker keeps every setting of the configuration except an endpoint or a region named on the broker itself.
 The example needs two more dependencies:
 
