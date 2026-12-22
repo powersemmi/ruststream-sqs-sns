@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 /// The AWS configuration of the service: a pinned behaviour version, its region, the
 /// credentials of the `orders-service` profile, read when the first request is signed, and a
 /// request timeout above the 20 seconds a long poll waits.
+// The pinned version is what this example teaches, so it stays pinned when the SDK deprecates it.
+#[allow(deprecated)]
 fn aws_config() -> SdkConfig {
     let credentials = ProfileFileCredentialsProvider::builder()
         .profile_name("orders-service")
