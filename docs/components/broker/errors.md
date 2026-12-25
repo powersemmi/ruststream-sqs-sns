@@ -36,7 +36,9 @@ The enum is `#[non_exhaustive]`, so a `match` on it ends with a wildcard arm.
 ## Example
 
 A shipment to a warehouse queue that is not FIFO is refused with `NotFifo`.
-A retry would be refused again, so the handler drops the order and logs the error; any other failure is retried.
+A retry would be refused again, so the handler drops the order and logs the error.
+Any other failure is retried a minute later, so a short outage does not spend every delivery.
+After five deliveries SQS moves the order to `orders-unshipped`.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">

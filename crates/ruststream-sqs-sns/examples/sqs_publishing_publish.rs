@@ -3,7 +3,12 @@
 //!
 //! ```text
 //! cargo test --example sqs_publishing_publish --features testing
-//! cargo run --example sqs_publishing_publish --features testing -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! for queue in orders confirmations; do
+//!     docker compose -f docker-compose.test.yml exec localstack \
+//!         awslocal sqs create-queue --queue-name "$queue"
+//! done
+//! cargo run --example sqs_publishing_publish --features testing,ruststream/logging -- run
 //! ```
 
 use ruststream_sqs_sns::prelude::*;

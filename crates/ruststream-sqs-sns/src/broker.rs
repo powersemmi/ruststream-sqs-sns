@@ -417,7 +417,7 @@ fn redrive_policy(dead_letter_arn: &str, max_receive_count: u32) -> String {
 /// #[subscriber(SqsQueue::new("orders"))]
 /// async fn handle(order: &Order) -> HandlerOutcome {
 ///     if order.id == 0 {
-///         return HandlerOutcome::retry();
+///         return HandlerOutcome::drop();
 ///     }
 ///     HandlerOutcome::ack()
 /// }

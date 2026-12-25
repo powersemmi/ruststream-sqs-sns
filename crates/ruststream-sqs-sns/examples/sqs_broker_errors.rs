@@ -6,6 +6,7 @@
 //! ```
 
 use std::error::Error;
+use std::time::Duration;
 
 use ruststream_sqs_sns::SqsError;
 use ruststream_sqs_sns::prelude::*;
@@ -17,6 +18,9 @@ use serde::{Deserialize, Serialize};
 struct Shipments;
 
 // --8<-- [start:handler]
+/// How long a failed shipment waits, so a short outage of SQS does not spend every delivery.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+
 /// Whether SQS refused a publish because its destination is not a FIFO queue. The `SqsError` is
 /// the source of the publish error, or a source further down its chain.
 fn not_fifo(err: &(dyn Error + 'static)) -> bool {
@@ -52,7 +56,7 @@ async fn ship(
         }
         Err(err) => {
             tracing::warn!(subscription = "orders", order.id, error = %err, "shipment not sent");
-            HandlerOutcome::retry()
+            HandlerOutcome::retry_after(RETRY_AFTER)
         }
     }
 }
@@ -61,7 +65,12 @@ async fn ship(
 #[app]
 fn app() -> impl App {
     RustStream::new(AppInfo::new("orders", "0.1.0")).with_broker(SqsBroker::new(), |b| {
-        b.include(ship).out(Shipments, Publish::default()).build()
+        // A shipment that keeps failing leaves `orders` after five deliveries.
+        b.include(ship)
+            .out(Shipments, Publish::default())
+            .max_attempts(nonzero!(5u32))
+            .dead_letter("orders-unshipped")
+            .build()
     })
 }
 
@@ -87,7 +96,7 @@ mod tests {
     use ruststream_sqs_sns::SqsError;
     use ruststream_sqs_sns::prelude::*;
 
-    use super::{Order, Shipment};
+    use super::{Order, RETRY_AFTER, Shipment};
 
     /// The handler of the service with a wait SQS does not allow: a long poll waits 20 seconds
     /// at most.
@@ -139,6 +148,32 @@ mod tests {
             .settled(HandlerOutcome::drop());
         tb.broker::<SqsBroker>()
             .published::<Shipment>("west")
+            .assert_not_called();
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_order_that_keeps_failing_stops_after_five_deliveries() -> Result<(), Box<dyn Error>>
+    {
+        let tb = TestApp::start(super::app()).await?;
+        // A queue name is 80 characters at most, so SQS refuses every try.
+        let warehouse = "w".repeat(81);
+        tb.broker::<SqsBroker>()
+            .message(&order(&warehouse))
+            .publish()
+            .await?;
+        // One wait more than five deliveries need: a sixth would show.
+        for _ in 0..5 {
+            tb.advance(RETRY_AFTER).await?;
+        }
+
+        tb.broker::<SqsBroker>()
+            .subscriber("orders")
+            .assert_called(5)
+            .settled(HandlerOutcome::retry_after(RETRY_AFTER));
+        tb.broker::<SqsBroker>()
+            .published::<Shipment>(&warehouse)
             .assert_not_called();
         tb.shutdown().await?;
         Ok(())

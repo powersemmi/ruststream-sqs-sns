@@ -4,12 +4,20 @@
 //!
 //! ```text
 //! cargo test --example manual_sqs_fifo_group --features testing
-//! cargo run --example manual_sqs_fifo_group --features testing -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! for queue in orders orders-unplaced; do
+//!     docker compose -f docker-compose.test.yml exec localstack \
+//!         awslocal sqs create-queue --queue-name "$queue"
+//! done
+//! docker compose -f docker-compose.test.yml exec localstack \
+//!     awslocal sqs create-queue --queue-name fulfillment.fifo --attributes FifoQueue=true
+//! cargo run --example manual_sqs_fifo_group --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};
 use std::io;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use ruststream::runtime::cli::run_main;
 use ruststream::schemars::{self, JsonSchema};
@@ -35,6 +43,10 @@ struct OrderPlaced {
 struct Placements;
 
 // --8<-- [start:publish]
+/// How long an order waits before the next try. The mount site caps the tries: SQS refuses
+/// some group ids, an empty one for example, however often they are sent.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+
 /// One customer's orders reach fulfillment in the order they were placed; different customers'
 /// orders do not wait for each other. The group is the customer.
 struct Place;
@@ -61,7 +73,7 @@ where
             .await;
         if let Err(err) = sent {
             tracing::warn!(order.id, %err, "order not placed");
-            return Err(HandlerOutcome::retry());
+            return Err(HandlerOutcome::retry_after(RETRY_AFTER));
         }
         Ok(())
     }
@@ -109,6 +121,9 @@ fn service(broker: SqsBroker) -> impl App {
             )
             .include(subscriber("orders", Place).build())
             .out(Placements, Publish::default())
+            // An order that keeps failing leaves its queue after five deliveries.
+            .max_attempts(nonzero!(5u32))
+            .dead_letter("orders-unplaced")
             .build()
             .include(subscriber("fulfillment.fifo", Fulfil).build())
     })
@@ -141,7 +156,7 @@ mod tests {
     use ruststream_sqs_sns::PARTITION_KEY_HEADER;
     use ruststream_sqs_sns::prelude::*;
 
-    use super::{Order, OrderPlaced, Placements, broker, service};
+    use super::{Order, OrderPlaced, Placements, RETRY_AFTER, broker, service};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_replay_rides_the_group_the_policy_fixed() -> Result<(), Box<dyn Error>> {
@@ -184,6 +199,34 @@ mod tests {
                 customer: "globex".to_owned(),
             })
             .with_header(PARTITION_KEY_HEADER, "globex");
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_group_id_sqs_refuses_stops_after_five_deliveries() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(service(broker("http://localhost:4566"))).await?;
+        // A group id takes no spaces, so SQS refuses every try.
+        tb.broker::<SqsBroker>()
+            .message(&Order {
+                id: 9,
+                customer: "Jane Doe".to_owned(),
+            })
+            .publish()
+            .await?;
+        // One wait more than five deliveries need: a sixth would show.
+        for _ in 0..5 {
+            tb.advance(RETRY_AFTER).await?;
+        }
+
+        tb.broker::<SqsBroker>()
+            .subscriber("orders")
+            .assert_called(5)
+            .settled(HandlerOutcome::retry_after(RETRY_AFTER));
+        // The one placement is the startup replay.
+        tb.broker::<SqsBroker>()
+            .published::<OrderPlaced>("fulfillment.fifo")
+            .assert_called_once();
         tb.shutdown().await?;
         Ok(())
     }

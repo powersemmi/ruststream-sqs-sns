@@ -14,6 +14,7 @@ The service under test is a checkout.
 An order arrives on `checkout-orders`, and `confirm` answers it with a confirmation on `checkout-confirmations`, which `notify` reads.
 An order without an amount is dropped.
 A back-ordered order waits an hour with `retry_after` and comes back to be checked again.
+The mount site caps this at 24 deliveries, a day of checks, and then SQS moves the order to `checkout-overdue`, where `overdue` reports it.
 The app is built by `service(broker)`, so a test chooses the broker and `main` uses the production one.
 The tests need the `testing` feature of `ruststream-sqs-sns` in `[dev-dependencies]`.
 

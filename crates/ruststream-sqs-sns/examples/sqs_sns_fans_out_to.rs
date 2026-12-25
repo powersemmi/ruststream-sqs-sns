@@ -3,7 +3,18 @@
 //!
 //! ```text
 //! cargo test --example sqs_sns_fans_out_to --features testing,sns
-//! cargo run --example sqs_sns_fans_out_to --features testing,sns -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! for queue in orders billing; do
+//!     docker compose -f docker-compose.test.yml exec localstack \
+//!         awslocal sqs create-queue --queue-name "$queue"
+//! done
+//! docker compose -f docker-compose.test.yml exec localstack \
+//!     awslocal sns create-topic --name orders-events
+//! docker compose -f docker-compose.test.yml exec localstack \
+//!     awslocal sns subscribe --protocol sqs --attributes RawMessageDelivery=true \
+//!     --topic-arn arn:aws:sns:us-east-1:000000000000:orders-events \
+//!     --notification-endpoint arn:aws:sqs:us-east-1:000000000000:billing
+//! cargo run --example sqs_sns_fans_out_to --features testing,sns,ruststream/logging -- run
 //! ```
 
 use ruststream_sqs_sns::prelude::*;
