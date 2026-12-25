@@ -191,7 +191,9 @@ async fn a_definition_that_fixes_only_the_kind_takes_the_mount_sites_name() {
     tb.shutdown().await.expect("the app shuts down");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// A batch closes a short window after its first message. On a paused clock the window cannot lapse
+// between the two publishes: neither waits, so the runtime is never idle and time does not advance.
+#[tokio::test(start_paused = true)]
 async fn the_mount_site_settings_ride_that_descriptor_in_process() {
     let broker = broker();
     // A producer handle taken before the app is built: the harness's own publish drives each
