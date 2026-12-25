@@ -51,6 +51,9 @@ jobs:
               - 'rust-toolchain.toml'
               - 'rustfmt.toml'
               - '.github/workflows/ci.yml'
+              # The live job's recipe and stand.
+              - 'justfile'
+              - 'docker-compose.test.yml'
             docs:
               - 'docs/**'
               - 'website/**'
@@ -340,23 +343,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Pinned to the last token-free LocalStack tag; newer images require an auth token,
-      # which fork PRs cannot read from secrets.
-      - name: Start LocalStack
-        run: |
-          docker run -d --name localstack \
-            -p 127.0.0.1:4566:4566 \
-            -e SERVICES=sqs,sns \
-            -e EAGER_SERVICE_LOADING=1 \
-            -e SQS_ENDPOINT_STRATEGY=path \
-            localstack/localstack:4.14.0
-
-      - name: Wait for LocalStack
-        timeout-minutes: 3
-        run: |
-          timeout 150 bash -c 'until curl -fsS http://127.0.0.1:4566/_localstack/health | grep -q "\"sqs\": \"running\""; do sleep 2; done'
-          curl -fsS http://127.0.0.1:4566/_localstack/health
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -366,23 +352,16 @@ jobs:
           # Saved from main only: a pull request reuses main's cache and never replaces it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # RUSTSTREAM_REQUIRE_LIVE is this job's contract with the suites: a stack is up, so a test
-      # that skips is a defect rather than a convenience. Without it a live test returns before
-      # its first assertion and reports ok, which reads exactly like a run that did the work.
-      # Every live suite is named here: a suite this list forgets is a capability nobody checks
-      # against the service, which is the whole thing the job exists to prevent.
-      - name: Run the live suites against LocalStack
-        env:
-          SQS_TEST_ENDPOINT: http://127.0.0.1:4566
-          RUSTSTREAM_REQUIRE_LIVE: "1"
-        run: >-
-          cargo test --locked -p ruststream-sqs-sns --all-features --test suite --
-          integration_sqs:: conformance_sqs:: dead_letter_sqs:: fifo_sqs:: sns_fanout_sqs::
-          both_modes_sqs:: both_modes_sns:: connect_runtime:: --test-threads=1
+      - name: Install just
+        uses: taiki-e/install-action@v2.91.2
+        with:
+          tool: just
 
-      - name: Cleanup
-        if: always()
-        run: docker rm -f localstack
+      # The recipe sets RUSTSTREAM_REQUIRE_LIVE: with the stand up, a test that skips is a defect,
+      # because a live test that returns early reports ok.
+      - name: Run the live suites against LocalStack
+        timeout-minutes: 30
+        run: just test-brokers
 
   docs:
     name: Build site

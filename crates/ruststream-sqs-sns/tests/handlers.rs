@@ -28,7 +28,9 @@ async fn drain(frames: &[Frame<'_>]) -> HandlerOutcome {
     HandlerOutcome::ack()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// A batch closes a short window after its first message. On a paused clock the window cannot lapse
+// between the two publishes: neither waits, so the runtime is never idle and time does not advance.
+#[tokio::test(start_paused = true)]
 async fn a_batch_handler_opens_its_subscription_at_the_size_it_named() {
     let broker = SqsBroker::new();
     // A producer handle taken before the app is built: the harness's own injection drives each
