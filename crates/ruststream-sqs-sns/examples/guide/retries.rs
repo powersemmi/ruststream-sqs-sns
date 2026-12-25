@@ -3,8 +3,8 @@
 //! dead-letter queue that a second handler reads.
 //!
 //! ```text
-//! docker compose up -d
-//! cargo run --example guide_retries --features testing -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! cargo run --example guide_retries --features testing,ruststream/logging -- run
 //! ```
 
 use std::time::Duration;

@@ -2,15 +2,21 @@
 //! grouped by customer and deduplicated by order, and shipments are handled four groups at a time.
 //!
 //! ```text
-//! docker compose up -d
-//! cargo run --example guide_fifo --features testing -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! cargo run --example guide_fifo --features testing,ruststream/logging -- run
 //! ```
+
+use std::time::Duration;
 
 use ruststream_sqs_sns::PARTITION_KEY_HEADER;
 use ruststream_sqs_sns::prelude::*;
 use serde::{Deserialize, Serialize};
 
 // --8<-- [start:dispatch]
+/// How long an order waits before the next try. The mount site caps the tries: SQS refuses
+/// some group ids, an empty one for example, however often they are sent.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, Outgoing)]
 #[outgoing(name = "orders")]
 struct Order {
@@ -47,7 +53,7 @@ async fn dispatch(
         .publish()
         .await;
     if sent.is_err() {
-        return HandlerOutcome::retry();
+        return HandlerOutcome::retry_after(RETRY_AFTER);
     }
     HandlerOutcome::ack()
 }
@@ -77,6 +83,9 @@ fn app() -> impl App {
         |b| {
             b.include(dispatch)
                 .out(Shipments, Publish::default())
+                // An order that keeps failing leaves its queue after five deliveries.
+                .max_attempts(nonzero!(5u32))
+                .dead_letter("orders-unshipped")
                 .build()
                 .include(ship)
         },
@@ -93,7 +102,7 @@ mod tests {
     use ruststream_sqs_sns::PARTITION_KEY_HEADER;
     use ruststream_sqs_sns::prelude::*;
 
-    use super::{Order, Shipment, app};
+    use super::{Order, RETRY_AFTER, Shipment, app};
 
     fn order(id: u64, customer: &str) -> Order {
         Order {
@@ -169,6 +178,33 @@ mod tests {
                 .collect();
             assert_eq!(of_customer, orders, "the shipments of {customer}");
         }
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_group_id_sqs_refuses_stops_after_five_deliveries() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        // A group id takes no spaces, so SQS refuses every try.
+        tb.broker::<SqsBroker>()
+            .message(&Order {
+                id: 9,
+                customer: "Jane Doe".to_owned(),
+            })
+            .publish()
+            .await?;
+        // One wait more than five deliveries need: a sixth would show.
+        for _ in 0..5 {
+            tb.advance(RETRY_AFTER).await?;
+        }
+
+        tb.broker::<SqsBroker>()
+            .subscriber("orders")
+            .assert_called(5)
+            .settled(HandlerOutcome::retry_after(RETRY_AFTER));
+        tb.broker::<SqsBroker>()
+            .published::<Shipment>("shipments.fifo")
+            .assert_not_called();
         tb.shutdown().await?;
         Ok(())
     }

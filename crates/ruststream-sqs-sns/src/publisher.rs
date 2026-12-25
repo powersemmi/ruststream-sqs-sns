@@ -81,7 +81,12 @@ use crate::queue::SQS_BINDING_VERSION;
 ///
 /// fn app() -> RustStream {
 ///     RustStream::new(AppInfo::new("shipping", "0.1.0")).with_broker(SqsBroker::new(), |b| {
-///         b.include(ship).out(Shipments, Publish::default()).build()
+///         // SQS refuses some group ids however often they are sent, so the tries are capped.
+///         b.include(ship)
+///             .out(Shipments, Publish::default())
+///             .max_attempts(nonzero!(5u32))
+///             .dead_letter("orders-unshipped")
+///             .build()
 ///     })
 /// }
 ///

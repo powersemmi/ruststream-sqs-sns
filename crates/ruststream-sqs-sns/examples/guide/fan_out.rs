@@ -2,8 +2,8 @@
 //! and the topic delivers the announcement to the billing queue and the shipping queue.
 //!
 //! ```text
-//! docker compose up -d
-//! cargo run --example guide_fan_out --features testing,sns -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! cargo run --example guide_fan_out --features testing,sns,ruststream/logging -- run
 //! ```
 
 // A test drives the app on its own task; the app's cold path carries no Send.

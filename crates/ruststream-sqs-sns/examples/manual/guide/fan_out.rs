@@ -2,8 +2,8 @@
 //! an `impl Handle`, mounted with the `subscriber` constructor, and `main` is written by hand.
 //!
 //! ```text
-//! docker compose up -d
-//! cargo run --example manual_guide_fan_out --features testing,sns -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! cargo run --example manual_guide_fan_out --features testing,sns,ruststream/logging -- run
 //! ```
 
 // A test drives the app on its own task; the app's cold path carries no Send.

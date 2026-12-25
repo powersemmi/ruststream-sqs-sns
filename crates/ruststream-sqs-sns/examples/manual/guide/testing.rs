@@ -106,17 +106,40 @@ impl Handle<Confirmation> for Notify {
     }
 }
 
+/// Reads the orders whose stock did not come in within a day.
+struct Overdue;
+
+impl Handle<Order> for Overdue {
+    fn handle(
+        &self,
+        order: &Order,
+        _outs: &(),
+        _ctx: &mut Context<'_>,
+    ) -> impl Future<Output = Result<(), HandlerOutcome>> {
+        tracing::error!(order.id, "order still has no stock");
+        ready(Ok(()))
+    }
+}
+
 fn service(broker: SqsBroker) -> RustStream {
     RustStream::new(AppInfo::new("checkout", "0.1.0")).with_broker(broker, |b| {
+        // An order is checked once an hour for a day; then SQS moves it.
         b.include(
             subscriber("checkout-orders", Confirm)
                 .map_source(|_| SqsQueue::new("checkout-orders").create_if_missing())
                 .reply()
                 .build(),
         )
+        .max_attempts(nonzero!(24u32))
+        .dead_letter("checkout-overdue")
         .include(
             subscriber("checkout-confirmations", Notify)
                 .map_source(|_| SqsQueue::new("checkout-confirmations").create_if_missing())
+                .build(),
+        )
+        .include(
+            subscriber("checkout-overdue", Overdue)
+                .map_source(|_| SqsQueue::new("checkout-overdue").create_if_missing())
                 .build(),
         )
     })
@@ -228,6 +251,29 @@ mod tests {
     }
     // --8<-- [end:delay]
 
+    #[tokio::test(start_paused = true)]
+    async fn an_order_that_never_gets_its_stock_ends_on_checkout_overdue()
+    -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(service(SqsBroker::new())).await?;
+        let waiting = order(4, 2_500, true);
+
+        tb.broker::<SqsBroker>().message(&waiting).publish().await?;
+        for _ in 0..24 {
+            tb.advance(RESTOCK).await?;
+        }
+
+        tb.broker::<SqsBroker>()
+            .subscriber("checkout-orders")
+            .assert_called(24);
+        tb.broker::<SqsBroker>()
+            .subscriber("checkout-overdue")
+            .assert_called_once()
+            .with(&waiting)
+            .settled(HandlerOutcome::ack());
+        tb.shutdown().await?;
+        Ok(())
+    }
+
     // --8<-- [start:live]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_order_is_confirmed_on_a_live_stack() -> Result<(), Box<dyn Error>> {
@@ -245,7 +291,11 @@ mod tests {
     /// starts.
     async fn delete_queues(endpoint: &str) -> Result<(), Box<dyn Error>> {
         let admin = live::admin(endpoint).await;
-        for queue in ["checkout-orders", "checkout-confirmations"] {
+        for queue in [
+            "checkout-orders",
+            "checkout-confirmations",
+            "checkout-overdue",
+        ] {
             // A queue the stack does not have has nothing to delete.
             let Ok(found) = admin.get_queue_url().queue_name(queue).send().await else {
                 continue;

@@ -3,7 +3,7 @@
 //! hand.
 //!
 //! ```text
-//! cargo run --example manual_guide_production --features testing -- run
+//! cargo run --example manual_guide_production --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};

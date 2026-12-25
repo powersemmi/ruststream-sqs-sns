@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! cargo test --example sqs_batches --features testing
-//! cargo run --example sqs_batches --features testing -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! cargo run --example sqs_batches --features testing,ruststream/logging -- run
 //! ```
 
 // A plain build compiles the service; the tests that use it exist only in the test build.

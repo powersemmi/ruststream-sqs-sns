@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! cargo test --example sns_fanout --features testing,sns
-//! cargo run --example sns_fanout --features testing,sns -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! cargo run --example sns_fanout --features testing,sns,ruststream/logging -- run
 //! ```
 
 use std::io;

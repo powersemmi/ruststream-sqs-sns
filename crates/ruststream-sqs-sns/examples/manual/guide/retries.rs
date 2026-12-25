@@ -3,8 +3,8 @@
 //! `main` is written by hand.
 //!
 //! ```text
-//! docker compose up -d
-//! cargo run --example manual_guide_retries --features testing -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! cargo run --example manual_guide_retries --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};

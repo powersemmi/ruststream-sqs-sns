@@ -15,6 +15,7 @@ import TabItem from '@theme/TabItem';
 订单到达 `checkout-orders`，`confirm` 用一条确认回复它，确认发往 `checkout-confirmations`，由 `notify` 读取。
 没有金额的订单被丢弃。
 缺货的订单用 `retry_after` 等待一小时，然后回来再次检查。
+挂载处把投递次数限制为 24 次，即检查一整天；之后 SQS 把订单移到 `checkout-overdue`，由 `overdue` 报告。
 应用由 `service(broker)` 构建，所以测试选择 Broker，而 `main` 使用生产环境的 Broker。
 测试需要在 `[dev-dependencies]` 中启用 `ruststream-sqs-sns` 的 `testing` feature。
 
