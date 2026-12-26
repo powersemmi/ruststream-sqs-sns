@@ -32,7 +32,7 @@ FIFO 队列按顺序投递每个消息组：组中有消息在传输中时，它
 
 每次发送还带有一个 `MessageDeduplicationId`。五分钟内重复某个 id 的发送会被接受，但不会投递。启用基于内容的重复数据删除时，队列用正文的 SHA-256 哈希生成这个 id，发送时指定的 id 优先。
 
-本 crate 从最具体的指定处选择一次发布的组：先看调用的 [`SqsPublishOptions`](api:ruststream_sqs_sns::SqsPublishOptions)，再看消息的 [`PARTITION_KEY_HEADER`](api:ruststream_sqs_sns::PARTITION_KEY_HEADER)，再看策略固定的组，最后是 `default`。它总是发送一个重复数据删除 id：调用指定的那个，或者在本进程内唯一的一个。因此，同一正文发送两次就是两条消息，除非服务为两次发送指定同一个 id。为标准队列设置组或重复数据删除 id 会被拒绝，返回 [`SqsError::NotFifo`](api:ruststream_sqs_sns::SqsError::NotFifo)。投递时，组出现在 `PARTITION_KEY_HEADER` 中，[工作分区](../lanes.md)按它划分各个工作者。
+本 crate 从最具体的指定处选择一次发布的组：先看调用的 [`SqsPublishOptions`](api:ruststream_sqs_sns::SqsPublishOptions)，再看消息的 [`PARTITION_KEY_HEADER`](api:ruststream_sqs_sns::PARTITION_KEY_HEADER)，再看策略固定的组，最后是 `default`。它总是发送一个重复数据删除 id：调用指定的那个，或者一个在其他副本和重启之后都不会重复的 id。因此，同一正文发送两次就是两条消息，除非服务为两次发送指定同一个 id。为标准队列设置组或重复数据删除 id 会被拒绝，返回 [`SqsError::NotFifo`](api:ruststream_sqs_sns::SqsError::NotFifo)。投递时，组出现在 `PARTITION_KEY_HEADER` 中，[工作分区](../lanes.md)按它划分各个工作者。
 
 SNS FIFO 主题只投递到 FIFO 队列，消息在途中保留它的组，[主题](topics.md)一页用图说明了这一点。
 

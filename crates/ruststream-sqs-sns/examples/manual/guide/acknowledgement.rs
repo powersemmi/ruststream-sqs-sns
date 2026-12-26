@@ -3,8 +3,12 @@
 //! by hand.
 //!
 //! ```text
-//! docker compose up -d
-//! cargo run --example manual_guide_acknowledgement --features testing -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! for queue in payments ledger-entries refunds refunds-unapproved; do
+//!     docker compose -f docker-compose.test.yml exec localstack \
+//!         awslocal sqs create-queue --queue-name "$queue"
+//! done
+//! cargo run --example manual_guide_acknowledgement --features testing,ruststream/logging -- run
 //! ```
 
 use std::collections::HashSet;
@@ -194,6 +198,21 @@ impl Handle<[Refund], (), (), (), Ledger> for SettleRefunds {
         ready(Err(outcomes))
     }
 }
+
+/// Reports the refunds nobody approved, for a person to look at.
+struct ReportUnapproved;
+
+impl Handle<Refund, (), (), (), Ledger> for ReportUnapproved {
+    fn handle(
+        &self,
+        refund: &Refund,
+        _outs: &(),
+        _ctx: &mut Context<'_, (), Ledger>,
+    ) -> impl Future<Output = Result<(), HandlerOutcome>> {
+        tracing::error!(refund.payment, "refund was not approved");
+        ready(Ok(()))
+    }
+}
 // --8<-- [end:refunds]
 
 // --8<-- [start:app]
@@ -213,10 +232,18 @@ fn app() -> impl App<State = Ledger> {
                 )
                 .out(Entries, Publish::default())
                 .build()
+                // A refund waits an hour for its approval; then SQS moves it.
                 .include(
                     subscriber("refunds", SettleRefunds)
                         .batch(nonzero!(10))
                         .map_source(|_| SqsQueue::new("refunds"))
+                        .build(),
+                )
+                .max_attempts(nonzero!(12u32))
+                .dead_letter("refunds-unapproved")
+                .include(
+                    subscriber("refunds-unapproved", ReportUnapproved)
+                        .map_source(|_| SqsQueue::new("refunds-unapproved"))
                         .build(),
                 )
             },
@@ -322,6 +349,35 @@ mod tests {
             .map(|batch| batch.iter().map(|refund| refund.payment).collect())
             .collect();
         assert_eq!(payments, [vec![1, 2, 3], vec![2]]);
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refund_nobody_approves_ends_on_refunds_unapproved() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        let large = Refund {
+            payment: 4,
+            amount_cents: 90_000,
+        };
+
+        tb.broker::<SqsBroker>().message(&large).publish().await?;
+        for _ in 0..12 {
+            tb.advance(APPROVAL).await?;
+        }
+
+        assert_eq!(
+            tb.broker::<SqsBroker>()
+                .subscriber("refunds")
+                .batches::<Refund>()
+                .len(),
+            12,
+        );
+        tb.broker::<SqsBroker>()
+            .subscriber("refunds-unapproved")
+            .assert_called_once()
+            .with(&large)
+            .settled(HandlerOutcome::ack());
         tb.shutdown().await?;
         Ok(())
     }

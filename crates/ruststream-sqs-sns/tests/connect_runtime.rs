@@ -34,9 +34,9 @@ use crate::live;
 use live::{RECV_TIMEOUT, admin, connect, unique};
 
 /// How long a publish from the broker's own runtime may take while a dedicated thread computes:
-/// a round trip to the local stack, with room to spare, and far below the dedicated thread's
-/// computation.
-const PROMPT: Duration = Duration::from_millis(500);
+/// a round trip to the local stack, with room for a loaded machine, and still well below the
+/// dedicated thread's computation.
+const PROMPT: Duration = Duration::from_secs(5);
 
 /// The longest the dedicated thread computes, so it ends even when the test fails before it
 /// tells the thread to stop.

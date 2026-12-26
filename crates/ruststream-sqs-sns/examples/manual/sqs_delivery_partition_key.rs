@@ -7,6 +7,7 @@
 
 use std::future::{Future, ready};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use ruststream::Unnamed;
 use ruststream::runtime::cli::run_main;
@@ -27,6 +28,10 @@ impl OutSlot for Packing {
 impl PublishedThrough<Packing> for Order {}
 
 // --8<-- [start:handler]
+/// How long an order waits before the next try. The mount site caps the tries: SQS refuses
+/// some group ids, an empty one for example, however often they are sent.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+
 /// Forwards each order to the packing line in the customer's message group, so one customer's
 /// orders are packed in the order they were placed.
 struct Route;
@@ -50,7 +55,7 @@ where
             .with_headers(headers)
             .publish()
             .await;
-        sent.map_err(|_| HandlerOutcome::retry())
+        sent.map_err(|_| HandlerOutcome::retry_after(RETRY_AFTER))
     }
 }
 
@@ -82,6 +87,9 @@ fn app() -> impl App {
                 .name("orders"),
         )
         .out(Packing, Publish::default())
+        // An order that keeps failing leaves its queue after five deliveries.
+        .max_attempts(nonzero!(5u32))
+        .dead_letter("orders-unrouted")
         .build()
         .include(
             subscriber(Unnamed::<SqsQueue>::new(), Pack)
@@ -121,7 +129,7 @@ mod tests {
     use ruststream_sqs_sns::PARTITION_KEY_HEADER;
     use ruststream_sqs_sns::prelude::*;
 
-    use super::{Order, app};
+    use super::{Order, RETRY_AFTER, app};
 
     fn order() -> Order {
         Order {
@@ -172,6 +180,34 @@ mod tests {
             .subscriber("orders")
             .assert_called_once()
             .settled(HandlerOutcome::ack());
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_group_id_sqs_refuses_stops_after_five_deliveries() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        // A group id takes no spaces, so SQS refuses every try.
+        tb.broker::<SqsBroker>()
+            .message(&Order {
+                id: 9,
+                customer: "Jane Doe".to_owned(),
+            })
+            .to("orders")
+            .publish()
+            .await?;
+        // One wait more than five deliveries need: a sixth would show.
+        for _ in 0..5 {
+            tb.advance(RETRY_AFTER).await?;
+        }
+
+        tb.broker::<SqsBroker>()
+            .subscriber("orders")
+            .assert_called(5)
+            .settled(HandlerOutcome::retry_after(RETRY_AFTER));
+        tb.broker::<SqsBroker>()
+            .published::<Order>("packing.fifo")
+            .assert_not_called();
         tb.shutdown().await?;
         Ok(())
     }

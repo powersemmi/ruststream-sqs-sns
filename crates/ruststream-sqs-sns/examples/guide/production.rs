@@ -3,7 +3,7 @@
 //! profile, and it reads a queue its infrastructure owns.
 //!
 //! ```text
-//! cargo run --example guide_production --features testing -- run
+//! cargo run --example guide_production --features testing,ruststream/logging -- run
 //! ```
 
 use std::time::Duration;

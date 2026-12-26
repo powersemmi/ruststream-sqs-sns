@@ -78,6 +78,7 @@ A payment on an account under review waits a minute with `retry_after`, and on i
 A batch handler returns one outcome per message, in the order of the slice.
 Each outcome is a call of its own on its message.
 Here the small refunds are deleted, and a large one stays on the queue and comes back alone after five minutes.
+After 12 receives, an hour of waiting, SQS moves a refund nobody approved to `refunds-unapproved`, where `report_unapproved` reports it for a person to look at.
 A batch handler that returns a single outcome settles every message of the batch with it.
 
 ## The app
@@ -98,8 +99,10 @@ A batch handler that returns a single outcome settles every message of the batch
 </Tabs>
 
 `book` publishes its entries through the `Entries` slot, bound to the queue publisher at the mount site.
+The mount site of `settle_refunds` also names the cap and the dead-letter queue of `refunds`.
+The app creates no queues, so `refunds-unapproved` exists beforehand, like the others.
 A FIFO queue drops a second send with the same deduplication id for five minutes, which keeps a producer from sending one message twice; [FIFO queues](fifo.md) shows it.
 A handler on a standard queue still keeps its own record of what it has done.
 
-The tests in the example file deliver a payment twice, let a payment under review run out its receives on a paused clock, and send three refunds in one batch.
+The tests in the example file deliver a payment twice, let a payment under review and a large refund run out their receives on a paused clock, and send three refunds in one batch.
 [Testing an SQS service](testing.md) covers the harness.

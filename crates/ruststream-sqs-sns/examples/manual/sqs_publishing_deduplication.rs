@@ -3,11 +3,19 @@
 //!
 //! ```text
 //! cargo test --example manual_sqs_publishing_deduplication --features testing
-//! cargo run --example manual_sqs_publishing_deduplication --features testing -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! for queue in payments payments-uncharged; do
+//!     docker compose -f docker-compose.test.yml exec localstack \
+//!         awslocal sqs create-queue --queue-name "$queue"
+//! done
+//! docker compose -f docker-compose.test.yml exec localstack \
+//!     awslocal sqs create-queue --queue-name charges.fifo --attributes FifoQueue=true
+//! cargo run --example manual_sqs_publishing_deduplication --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use ruststream::runtime::cli::run_main;
 use ruststream::schemars::{self, JsonSchema};
@@ -34,6 +42,10 @@ struct Charge {
 struct Charges;
 
 // --8<-- [start:deduplication]
+/// How long a payment waits before the next try. The mount site caps the tries: SQS refuses
+/// some group ids, an empty one for example, however often they are sent.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+
 /// SQS delivers a message at least once, so this handler may run twice for one payment. Both
 /// runs send the charge under the payment's id, and the FIFO queue keeps the first.
 struct Bill;
@@ -61,7 +73,7 @@ where
             .await;
         if let Err(err) = sent {
             tracing::warn!(payment.id, %err, "charge not sent");
-            return Err(HandlerOutcome::retry());
+            return Err(HandlerOutcome::retry_after(RETRY_AFTER));
         }
         Ok(())
     }
@@ -86,6 +98,9 @@ fn service(broker: SqsBroker) -> impl App {
     RustStream::new(AppInfo::new("billing", "0.1.0")).with_broker(broker, |b| {
         b.include(subscriber("payments", Bill).build())
             .out(Charges, Publish::default())
+            // A payment that keeps failing leaves its queue after five deliveries.
+            .max_attempts(nonzero!(5u32))
+            .dead_letter("payments-uncharged")
             .build()
             .include(subscriber("charges.fifo", Post).build())
     })
@@ -116,7 +131,7 @@ mod tests {
     use ruststream::testing::TestApp;
     use ruststream_sqs_sns::prelude::*;
 
-    use super::{Charge, Charges, Payment, broker, service};
+    use super::{Charge, Charges, Payment, RETRY_AFTER, broker, service};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_payment_delivered_twice_is_charged_once() -> Result<(), Box<dyn Error>> {
@@ -166,6 +181,34 @@ mod tests {
         tb.broker::<SqsBroker>()
             .subscriber("charges.fifo")
             .assert_called(2);
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_group_id_sqs_refuses_stops_after_five_deliveries() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(service(broker("http://localhost:4566"))).await?;
+        // A group id takes no spaces, so SQS refuses every try.
+        tb.broker::<SqsBroker>()
+            .message(&Payment {
+                id: 9,
+                account: "Jane Doe".to_owned(),
+                amount: 120,
+            })
+            .publish()
+            .await?;
+        // One wait more than five deliveries need: a sixth would show.
+        for _ in 0..5 {
+            tb.advance(RETRY_AFTER).await?;
+        }
+
+        tb.broker::<SqsBroker>()
+            .subscriber("payments")
+            .assert_called(5)
+            .settled(HandlerOutcome::retry_after(RETRY_AFTER));
+        tb.broker::<SqsBroker>()
+            .published::<Charge>("charges.fifo")
+            .assert_not_called();
         tb.shutdown().await?;
         Ok(())
     }

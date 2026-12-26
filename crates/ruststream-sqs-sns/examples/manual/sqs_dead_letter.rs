@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! cargo test --example manual_sqs_dead_letter --features testing
-//! cargo run --example manual_sqs_dead_letter --features testing -- run
+//! docker compose -f docker-compose.test.yml up -d --wait
+//! cargo run --example manual_sqs_dead_letter --features testing,ruststream/logging -- run
 //! ```
 
 // A plain build compiles the service; the tests that use it exist only in the test build.

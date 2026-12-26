@@ -374,11 +374,18 @@ impl SubscriptionSource<ConnectedSqsBroker> for SqsQueue {
 /// # struct Order<'a>(&'a [u8]);
 ///
 /// #[subscriber(SqsQueue::new("orders"))]
-/// async fn reconcile(orders: &[Order<'_>]) -> HandlerOutcome {
-///     if orders.iter().any(|order| order.0.is_empty()) {
-///         return HandlerOutcome::retry();
-///     }
-///     HandlerOutcome::ack()
+/// async fn reconcile(orders: &[Order<'_>]) -> Vec<HandlerOutcome> {
+///     orders
+///         .iter()
+///         .map(|order| {
+///             // An empty order stays empty, so it is dropped; its neighbours are acknowledged.
+///             if order.0.is_empty() {
+///                 HandlerOutcome::drop()
+///             } else {
+///                 HandlerOutcome::ack()
+///             }
+///         })
+///         .collect()
 /// }
 ///
 /// #[app]

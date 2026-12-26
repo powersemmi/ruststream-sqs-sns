@@ -45,10 +45,12 @@ import TabItem from '@theme/TabItem';
 
 [`deduplication_id`](../components/publishing/deduplication-id.md) 是订单的 id。
 `orders` 把一个订单投递两次时，第二次发货就是一次被队列丢弃的发送。
-没有指定重复数据删除 id 的发布会得到一个在本进程内唯一的 id，因此有意发送的两个相同载荷都会到达。
+没有指定重复数据删除 id 的发布会得到一个自己的 id，在各个副本之间以及重启前后都不重复，因此有意发送的两个相同载荷都会到达。
 策略不携带重复数据删除 id：一个固定的 id 会让第一次之后的每次发送都被丢弃。
 
 在标准队列上设置组或重复数据删除 id 会被拒绝，返回 [`SqsError::NotFifo`](api:ruststream_sqs_sns::SqsError::NotFifo)。
+SQS 还会拒绝为空、含有空格或超过 128 个字符的组 id，再试一次仍会被拒绝。
+所以失败的发货会等待一分钟，投递五次之后，SQS 把订单移到 `orders-unshipped`。
 
 ## 同时处理多个组 {/* #several-groups-at-once */}
 
@@ -89,9 +91,9 @@ import TabItem from '@theme/TabItem';
 </TabItem>
 </Tabs>
 
-[`create_if_missing`](api:ruststream_sqs_sns::SqsQueue::create_if_missing) 把 `shipments.fifo` 创建为启用基于内容的重复数据删除的 FIFO 队列。
+[`create_if_missing`](api:ruststream_sqs_sns::SqsQueue::create_if_missing) 把 `shipments.fifo` 创建为启用基于内容的重复数据删除的 FIFO 队列，并在 `orders` 旁创建 `orders-unshipped`。
 FIFO 队列对应 FIFO 死信队列；[重试与死信队列](retries.md)介绍次数上限。
 SQS 限制单个组的吞吐量，所以服务把负载分散到许多组上。
 
-示例文件中的测试检查一次发货所在的组，把一个订单发送两次，并同时发送两个客户的订单。
+示例文件中的测试检查一次发货所在的组，把一个订单发送两次，同时发送两个客户的订单，并在暂停的时钟上让一个组被 SQS 拒绝的订单用尽投递次数。
 [测试 SQS 服务](testing.md)介绍测试工具。
