@@ -8,7 +8,11 @@
     allow(clippy::infallible_destructuring_match)
 )]
 
+use std::fmt::Write as _;
 use std::future::{Future, ready};
+use std::hash::{BuildHasher, RandomState};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use aws_sdk_sqs::Client as SqsClient;
 #[cfg(feature = "asyncapi")]
@@ -115,7 +119,8 @@ pub struct SqsPublishOptions {
     /// The FIFO message group id this message is ordered within.
     pub group_id: Option<String>,
     /// The FIFO deduplication id, the idempotency key of this send. Unset means the crate
-    /// supplies a process-unique one, so two identical payloads never collapse into one.
+    /// supplies one no other send carries, a replica's or a restarted process's included, so two
+    /// identical payloads never collapse into one.
     pub deduplication_id: Option<String>,
 }
 
@@ -284,17 +289,41 @@ pub(crate) fn is_fifo(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".fifo")
 }
 
-/// A process-unique deduplication id: FIFO queues without content-based deduplication require
-/// one per message, and an explicit id also wins over content-based deduplication, so two
-/// legitimate identical payloads never collapse.
+/// Where generated deduplication ids come from: 64 random bits drawn once, then a counter.
+///
+/// Nothing a process knows about itself tells it apart from a replica or from its own restart
+/// (containers run as PID 1), so the bits come from std's hasher keys, which the OS seeds.
+struct DedupIds {
+    nonce: u64,
+    sequence: AtomicU64,
+}
+
+impl DedupIds {
+    /// The longest id: `rs-`, 16 hex digits, a dash and the 20 digits of `u64::MAX`.
+    const MAX_LEN: usize = 40;
+
+    fn new() -> Self {
+        Self {
+            nonce: RandomState::new().hash_one(0_u8),
+            sequence: AtomicU64::new(0),
+        }
+    }
+
+    fn next(&self) -> String {
+        // Reserved whole, because `format!` would grow the string twice on every publish.
+        let mut id = String::with_capacity(Self::MAX_LEN);
+        let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
+        write!(id, "rs-{:016x}-{sequence}", self.nonce).expect("a String takes every write");
+        id
+    }
+}
+
+/// A deduplication id no other send carries, from this process or another: FIFO queues without
+/// content-based deduplication require one per message, and an explicit id also wins over
+/// content-based deduplication, so two legitimate identical payloads never collapse.
 fn dedup_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    format!(
-        "rs-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    )
+    static IDS: LazyLock<DedupIds> = LazyLock::new(DedupIds::new);
+    IDS.next()
 }
 
 /// The FIFO fields one send carries.
@@ -634,6 +663,26 @@ mod tests {
             .expect("a fifo destination takes every setting")
             .expect("a fifo destination carries a group");
         assert_eq!(resolved.deduplication, "order-42");
+    }
+
+    #[test]
+    fn two_processes_never_send_the_same_id() {
+        // Replicas and restarts share a PID and count their sends from zero alike.
+        let first = DedupIds::new();
+        let second = DedupIds::new();
+        assert_ne!(first.next(), second.next());
+    }
+
+    #[test]
+    fn a_generated_id_is_allocated_once() {
+        let reserved = String::with_capacity(DedupIds::MAX_LEN).capacity();
+        for sequence in [0, u64::MAX] {
+            let ids = DedupIds {
+                nonce: u64::MAX,
+                sequence: AtomicU64::new(sequence),
+            };
+            assert_eq!(ids.next().capacity(), reserved, "the id outgrew its buffer");
+        }
     }
 
     #[test]

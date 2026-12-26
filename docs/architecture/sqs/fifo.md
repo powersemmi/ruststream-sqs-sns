@@ -41,8 +41,8 @@ hash of the body, and an id the send names takes precedence.
 This crate picks the group of a publish from the most specific place that names one: the call's
 [`SqsPublishOptions`](../../components/publishing/options.md), then the message's
 [`PARTITION_KEY_HEADER`](../../components/delivery/partition-key.md), then the group the policy
-fixed, then `default`. It always sends a deduplication id: the one the call names, or one unique to
-the process. So two sends of the same body are two messages unless the service names the same id
+fixed, then `default`. It always sends a deduplication id: the one the call names, or one no replica
+and no restart repeats. So two sends of the same body are two messages unless the service names the same id
 for both. A group or deduplication id set for a standard queue is refused with
 [`SqsError::NotFifo`](api:ruststream_sqs_sns::SqsError::NotFifo). On delivery, the group arrives in
 `PARTITION_KEY_HEADER`, and [Lanes](../lanes.md) keys the workers by it.

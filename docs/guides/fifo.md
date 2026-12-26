@@ -44,7 +44,7 @@ The header is the spelling every RustStream broker reads, so a producer that set
 
 [`deduplication_id`](../components/publishing/deduplication-id.md) is the order's id.
 When `orders` delivers an order twice, the second shipment is a send the queue drops.
-A publish that names no deduplication id gets an id unique to the process, so two equal payloads sent on purpose both arrive.
+A publish that names no deduplication id gets an id of its own, unique across replicas and restarts, so two equal payloads sent on purpose both arrive.
 A policy carries no deduplication id: one fixed id would drop every send after the first.
 
 A group or a deduplication id on a standard queue is refused with [`SqsError::NotFifo`](api:ruststream_sqs_sns::SqsError::NotFifo).

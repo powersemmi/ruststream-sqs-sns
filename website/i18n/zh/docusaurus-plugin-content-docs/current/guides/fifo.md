@@ -45,7 +45,7 @@ import TabItem from '@theme/TabItem';
 
 [`deduplication_id`](../components/publishing/deduplication-id.md) 是订单的 id。
 `orders` 把一个订单投递两次时，第二次发货就是一次被队列丢弃的发送。
-没有指定重复数据删除 id 的发布会得到一个在本进程内唯一的 id，因此有意发送的两个相同载荷都会到达。
+没有指定重复数据删除 id 的发布会得到一个自己的 id，在各个副本之间以及重启前后都不重复，因此有意发送的两个相同载荷都会到达。
 策略不携带重复数据删除 id：一个固定的 id 会让第一次之后的每次发送都被丢弃。
 
 在标准队列上设置组或重复数据删除 id 会被拒绝，返回 [`SqsError::NotFifo`](api:ruststream_sqs_sns::SqsError::NotFifo)。
