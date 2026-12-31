@@ -402,6 +402,7 @@ enum Producer<'a> {
 impl Producer<'_> {
     /// One body, one request, on either path. The FIFO settings are spelled out on both, so the
     /// service sees the same send whichever made it.
+    #[allow(deprecated)] // The fill through this crate publishes through `Publisher::publish`.
     async fn send(self, queue_url: &str, body: &str, fifo: Option<(String, String)>) {
         match self {
             Self::Client(client) => {

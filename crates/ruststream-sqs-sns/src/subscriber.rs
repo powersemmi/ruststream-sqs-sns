@@ -422,6 +422,8 @@ impl Subscriber for SqsSubscriber {
     type Message = SqsMessage;
     type Error = SqsError;
 
+    const DELIVERS_BATCHES: bool = true;
+
     fn stream(&mut self) -> impl Stream<Item = Result<SqsMessage, SqsError>> + Send + '_ {
         // A single-message subscription still receives a whole call's worth: SQS charges per
         // request, so asking for the protocol maximum and handing the messages over one at a
