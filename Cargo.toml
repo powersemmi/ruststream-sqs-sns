@@ -17,7 +17,7 @@ authors = ["RustStream contributors"]
 ruststream-sqs-sns = { path = "crates/ruststream-sqs-sns" }
 
 # The client runs on tokio, so every build names the core's tokio runner.
-ruststream = { version = "0.8", default-features = false, features = ["tokio"] }
+ruststream = { version = "0.8.2", default-features = false, features = ["tokio"] }
 
 aws-config = "1.14"
 # default-features off drops the legacy hyper-0.14/rustls-0.21 feature (RustSec advisories in
